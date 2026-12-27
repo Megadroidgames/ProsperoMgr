@@ -48,7 +48,7 @@ jobs:
           AR="$PS5_PAYLOAD_SDK/bin/prospero-ar" \
           RANLIB="$PS5_PAYLOAD_SDK/bin/prospero-ranlib" \
           ./configure \
-            --host=x86_64-sie-ps5 \
+            --host=x86_64-unknown-freebsd \
             --prefix="$PS5_PAYLOAD_SDK/target" \
             --enable-static --disable-shared \
             --disable-https --disable-curl --disable-examples \
