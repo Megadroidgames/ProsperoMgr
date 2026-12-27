@@ -1,0 +1,70 @@
+name: Build ProsperoMgr (14.40 / 14.42)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ProsperoMgr
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git make curl unzip tar python3 autoconf automake libtool pkg-config clang-18 lld-18 llvm-18
+
+      - name: Download prebuilt ps5-payload-sdk and patch crt1.o for 14.40/14.42
+        run: |
+          curl -sSL -o /tmp/sdk.zip https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip
+          unzip -q /tmp/sdk.zip -d "$HOME"
+          git clone --depth 5 https://github.com/ps5-payload-dev/sdk.git /tmp/sdk-src
+          LLVM_CONFIG=/usr/bin/llvm-config-18 make -C /tmp/sdk-src/crt DESTDIR="$HOME/ps5-payload-sdk" install
+
+      - name: Build libmbedcrypto.a (for SHA-256)
+        run: |
+          export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
+          export LLVM_CONFIG=/usr/bin/llvm-config-18
+          curl -sSL -o /tmp/mbedtls.tar.bz2 https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.8/mbedtls-3.6.8.tar.bz2
+          tar -xjf /tmp/mbedtls.tar.bz2 -C /tmp
+          make -C /tmp/mbedtls-3.6.8/library \
+            CC="$PS5_PAYLOAD_SDK/bin/prospero-clang" \
+            AR="$PS5_PAYLOAD_SDK/bin/prospero-ar" \
+            RANLIB="$PS5_PAYLOAD_SDK/bin/prospero-ranlib" \
+            libmbedcrypto.a
+          cp /tmp/mbedtls-3.6.8/library/libmbedcrypto.a "$PS5_PAYLOAD_SDK/target/lib/"
+          cp -r /tmp/mbedtls-3.6.8/include/mbedtls "$PS5_PAYLOAD_SDK/target/include/"
+          cp -r /tmp/mbedtls-3.6.8/include/psa "$PS5_PAYLOAD_SDK/target/include/"
+
+      - name: Build libmicrohttpd.a
+        run: |
+          export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
+          export LLVM_CONFIG=/usr/bin/llvm-config-18
+          curl -sSL -o /tmp/mhd.tar.gz https://ftp.gnu.org/gnu/libmicrohttpd/libmicrohttpd-1.0.1.tar.gz
+          tar -xzf /tmp/mhd.tar.gz -C /tmp
+          cd /tmp/libmicrohttpd-1.0.1
+          CC="$PS5_PAYLOAD_SDK/bin/prospero-clang" \
+          AR="$PS5_PAYLOAD_SDK/bin/prospero-ar" \
+          RANLIB="$PS5_PAYLOAD_SDK/bin/prospero-ranlib" \
+          ./configure \
+            --host=x86_64-sie-ps5 \
+            --prefix="$PS5_PAYLOAD_SDK/target" \
+            --enable-static --disable-shared \
+            --disable-https --disable-curl --disable-examples \
+            --disable-doc --disable-messages --disable-dauth
+          make -j"$(nproc)" -C src/microhttpd
+          make -C src/microhttpd install
+          cp src/include/microhttpd.h "$PS5_PAYLOAD_SDK/target/include/"
+
+      - name: Build ProsperoMgr.elf
+        run: |
+          export PS5_PAYLOAD_SDK="$HOME/ps5-payload-sdk"
+          export LLVM_CONFIG=/usr/bin/llvm-config-18
+          make -j"$(nproc)"
+
+      - name: Upload ELF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProsperoMgr-14.40
+          path: build/ProsperoMgr.elf
